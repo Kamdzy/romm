@@ -32,7 +32,11 @@ from handler.metadata.launchbox_handler.types import LaunchboxRom
 from handler.metadata.moby_handler import MobyGamesHandler, MobyGamesRom
 from handler.metadata.pouet_handler import PouetHandler
 from handler.metadata.ra_handler import RAGameRom, RAHandler
-from handler.metadata.ss_handler import SSHandler, SSRom
+from handler.metadata.ss_handler import (
+    ScreenScraperExhaustedError,
+    SSHandler,
+    SSRom,
+)
 from handler.metadata.steam_handler import SteamHandler, SteamRom
 from models.collection import Collection, SmartCollection
 from models.permission import PermEntity
@@ -625,6 +629,17 @@ def test_get_roms_filter_by_platforms_logic(
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
+def test_get_roms_rejects_an_unknown_statuses_logic(
+    client: TestClient, access_token: str
+):
+    response = client.get(
+        "/api/roms",
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={"statuses": ["finished"], "statuses_logic": "NONE"},
+    )
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
 def test_get_roms_filter_by_metadata_providers(
     client: TestClient, access_token: str, rom: Rom, platform: Platform
 ):
@@ -703,10 +718,14 @@ def test_get_roms_rejects_a_negative_hltb_main_story_bound(
 def test_get_roms_filter_by_duplicate(
     client: TestClient, access_token: str, rom: Rom, platform: Platform
 ):
-    """The gallery's "Versions" filter, which reads `sibling_roms`."""
+    """The gallery's "Versions" filter, which reads `sibling_roms`.
+
+    `rom_japan` and `rom_korea` share nothing directly, only a key with `rom_usa`.
+    """
     siblings = [
-        make_rom(platform, name, igdb_id=MOCK_IGDB_ID)
-        for name in ("rom_usa", "rom_japan")
+        make_rom(platform, "rom_usa", igdb_id=MOCK_IGDB_ID, ss_id=MOCK_SS_ID),
+        make_rom(platform, "rom_japan", igdb_id=MOCK_IGDB_ID),
+        make_rom(platform, "rom_korea", ss_id=MOCK_SS_ID),
     ]
 
     response = client.get(
@@ -731,7 +750,7 @@ def test_get_roms_filter_by_duplicate(
 def test_get_rom_sibling_matched_by_two_providers_appears_once(
     client: TestClient, access_token: str, platform: Platform
 ):
-    """`sibling_roms` has a row per matching provider; the response has one."""
+    """A pair matched by two providers is still listed once."""
     roms = [
         make_rom(platform, name, igdb_id=MOCK_IGDB_ID, ss_id=MOCK_SS_ID)
         for name in ("twin_usa", "twin_japan")
@@ -2755,17 +2774,24 @@ class TestUpdateMetadataIDs:
         assert get_rom_by_id_mock.called
 
     @patch.object(RAHandler, "get_rom_by_id", return_value=RAGameRom(ra_id=None))
-    def test_update_rom_ra_id_drops_the_previous_games_hash_match(
+    def test_update_rom_ra_id_drops_the_previous_games_metadata(
         self,
         get_rom_by_id_mock: AsyncMock,
         client: TestClient,
         access_token: str,
         rom: Rom,
     ):
-        """A relink RA can't resolve keeps the old blob, but not its verification."""
+        """A relink RA can't resolve keeps the new id but none of the old game's data."""
         db_rom_handler.update_rom(
             rom.id,
-            {"ra_id": 1, "ra_metadata": {"achievements": [], "hash_match": True}},
+            {
+                "ra_id": 1,
+                "ra_metadata": {
+                    "achievements": [{"ra_id": 7, "points": 10}],
+                    "genres": ["Platform"],
+                    "hash_match": True,
+                },
+            },
         )
 
         response = client.put(
@@ -2777,7 +2803,7 @@ class TestUpdateMetadataIDs:
 
         body = response.json()
         assert body["ra_id"] == MOCK_RA_ID
-        assert body["merged_ra_metadata"]["hash_match"] is False
+        assert not body["merged_ra_metadata"]
 
     @patch.object(
         LaunchboxHandler,
@@ -3341,6 +3367,62 @@ class TestUpdateRomProviderRefetch:
     @pytest.mark.parametrize(
         ("id_field", "handler", "form_value", "stored_id"), REFETCH_CASES
     )
+    def test_a_missed_refetch_drops_the_previous_games_metadata(
+        self,
+        client: TestClient,
+        access_token: str,
+        rom: Rom,
+        id_field: str,
+        handler: type,
+        form_value: str,
+        stored_id: int | str,
+    ):
+        """The typed id is kept, but the old game's metadata must not ride along."""
+        metadata_field = _metadata_field(id_field)
+        previous_id = "fp-previous" if isinstance(stored_id, str) else 99
+        db_rom_handler.update_rom(
+            rom.id, {id_field: previous_id, metadata_field: {"marker": id_field}}
+        )
+        with patch.object(handler, "get_rom_by_id", return_value={}):
+            response = client.put(
+                f"/api/roms/{rom.id}",
+                headers={"Authorization": f"Bearer {access_token}"},
+                data={id_field: form_value},
+            )
+        assert response.status_code == status.HTTP_200_OK
+
+        refreshed = db_rom_handler.get_rom(rom.id)
+        assert refreshed is not None
+        assert getattr(refreshed, id_field) == stored_id
+        assert getattr(refreshed, metadata_field) == {}
+
+    def test_an_exhausted_screenscraper_drops_the_previous_games_metadata(
+        self,
+        client: TestClient,
+        access_token: str,
+        rom: Rom,
+    ):
+        db_rom_handler.update_rom(rom.id, {"ss_id": 99, "ss_metadata": {"marker": 1}})
+        with patch.object(
+            SSHandler,
+            "get_rom_by_id",
+            side_effect=ScreenScraperExhaustedError(SSRom(ss_id=None)),
+        ):
+            response = client.put(
+                f"/api/roms/{rom.id}",
+                headers={"Authorization": f"Bearer {access_token}"},
+                data={"ss_id": "14"},
+            )
+        assert response.status_code == status.HTTP_200_OK
+
+        refreshed = db_rom_handler.get_rom(rom.id)
+        assert refreshed is not None
+        assert refreshed.ss_id == 14
+        assert refreshed.ss_metadata == {}
+
+    @pytest.mark.parametrize(
+        ("id_field", "handler", "form_value", "stored_id"), REFETCH_CASES
+    )
     def test_an_unchanged_id_is_not_refetched(
         self,
         client: TestClient,
@@ -3360,6 +3442,30 @@ class TestUpdateRomProviderRefetch:
             )
         assert response.status_code == status.HTTP_200_OK
         get_rom_by_id.assert_not_called()
+
+    def test_a_padded_string_id_is_the_stored_one(
+        self,
+        client: TestClient,
+        access_token: str,
+        rom: Rom,
+    ):
+        db_rom_handler.update_rom(
+            rom.id,
+            {"flashpoint_id": "fp-game", "flashpoint_metadata": {"marker": 1}},
+        )
+        with patch.object(FlashpointHandler, "get_rom_by_id") as get_rom_by_id:
+            response = client.put(
+                f"/api/roms/{rom.id}",
+                headers={"Authorization": f"Bearer {access_token}"},
+                data={"flashpoint_id": " fp-game "},
+            )
+        assert response.status_code == status.HTTP_200_OK
+
+        get_rom_by_id.assert_not_called()
+        refreshed = db_rom_handler.get_rom(rom.id)
+        assert refreshed is not None
+        assert refreshed.flashpoint_id == "fp-game"
+        assert refreshed.flashpoint_metadata == {"marker": 1}
 
     @patch.object(
         IGDBHandler,
