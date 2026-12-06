@@ -154,9 +154,10 @@ OPERATIONS: Final[tuple[Operation, ...]] = (
     _op("rvz", {UPS.WII}, "rvl migrate", ".wia .gcz .nkit.iso .nkit.gcz", ".rvz"),
     _op("iso", {UPS.WII}, "rvl decompress", ".rvz", ".iso"),
     _op("wbfs", {UPS.WII}, "rvl decompress", ".rvz", ".wbfs"),
-    # Switch (prod.keys resolved by the CLI itself)
-    _op("nsz", {UPS.SWITCH, UPS.SWITCH_2}, "nx compress", ".nsp", ".nsz"),
-    _op("xcz", {UPS.SWITCH, UPS.SWITCH_2}, "nx compress", ".xci", ".xcz"),
+    # Switch. Block mode always: players that read NSZ/XCZ directly need block-compressed NCZ,
+    # and the CLI's default for NSP is solid.
+    _op("nsz", {UPS.SWITCH, UPS.SWITCH_2}, "nx compress --mode block", ".nsp", ".nsz"),
+    _op("xcz", {UPS.SWITCH, UPS.SWITCH_2}, "nx compress --mode block", ".xci", ".xcz"),
     _op("nsp", {UPS.SWITCH, UPS.SWITCH_2}, "nx decompress", ".nsz", ".nsp"),
     _op("xci", {UPS.SWITCH, UPS.SWITCH_2}, "nx decompress", ".xcz", ".xci"),
     # Xbox

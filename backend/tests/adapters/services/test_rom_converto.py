@@ -1292,6 +1292,11 @@ class TestDownloadTargets:
     def test_leaves_out_the_stored_format(self):
         assert "iso" not in download_targets("psp", "GAME.ISO")
 
+    def test_switch_compression_is_block_mode(self):
+        # players that read NSZ/XCZ directly need block-compressed NCZ; rom-converto's NSP default is solid
+        ops = [op for op in OPERATIONS if op.target in ("nsz", "xcz")]
+        assert ops and all(op.argv[-2:] == ("--mode", "block") for op in ops)
+
     def test_no_decrypt_or_encrypt_targets(self):
         targets = {
             target
