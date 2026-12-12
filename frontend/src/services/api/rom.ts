@@ -26,6 +26,7 @@ import type { PlatformFilterLogic } from "@/stores/galleryFilter";
 import storeUpload from "@/stores/upload";
 import { getDownloadPath } from "@/utils/downloadPath";
 import { buildFormInput, type FormInputField } from "@/utils/formData";
+import { newYearUtcOffsetMinutes } from "@/utils/time";
 import { toError } from "@/utils/toError";
 
 export const romApi = api;
@@ -455,6 +456,10 @@ export function buildGetRomsQuery({
     released_before_year:
       releasedDays && releasedDays.length > 0 ? releasedBeforeYear : undefined,
     ...(withCharIndex !== undefined ? { with_char_index: withCharIndex } : {}),
+    // Date sorts split their groups into years where this browser's year ends.
+    ...(withCharIndex !== false && newYearUtcOffsetMinutes() !== 0
+      ? { utc_offset: newYearUtcOffsetMinutes() }
+      : {}),
     ...(withRomIdIndex !== undefined
       ? { with_rom_id_index: withRomIdIndex }
       : {}),
@@ -498,6 +503,11 @@ async function getRecentPlayedRoms() {
       last_played: true,
     },
   });
+}
+
+/** The roms matched to these RetroAchievements game IDs, in that order. */
+async function getRomsByRaIds(raIds: number[]) {
+  return api.get<GetRomsResponse>("/roms", { params: { ra_ids: raIds } });
 }
 
 // IGDB's similar games list contains up to 10 entries.
@@ -1150,6 +1160,7 @@ export default {
   getRomSimple,
   getRandomRom,
   getRomByMetadataProvider,
+  getRomsByRaIds,
   downloadRom,
   probeFormatDownload,
   bulkDownloadRoms,
