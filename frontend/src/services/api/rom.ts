@@ -735,6 +735,8 @@ export type UpdateRom = SimpleRom & {
     flashpoint_metadata?: string;
     hltb_metadata?: string;
     steam_metadata?: string;
+    gog_metadata?: string;
+    arcadedb_metadata?: string;
   };
 };
 
@@ -769,6 +771,8 @@ async function updateRom({
     ["pouet_id", toFormIdValue(rom.pouet_id)],
     ["csdb_id", toFormIdValue(rom.csdb_id)],
     ["steam_id", toFormIdValue(rom.steam_id)],
+    ["gog_id", toFormIdValue(rom.gog_id)],
+    ["arcadedb_id", toFormIdValue(rom.arcadedb_id)],
     ["libretro_id", toFormIdValue(rom.libretro_id)],
   ];
 

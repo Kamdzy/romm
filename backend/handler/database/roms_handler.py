@@ -56,6 +56,7 @@ from decorators.database import INJECTED_SESSION, begin_session
 from exceptions.database_exceptions import RomFileOwnerChangedError
 from handler.auth.rom_visibility import UNRESTRICTED, RomVisibilityFilter
 from handler.database.roms.rom_filters import (
+    NO_STATUS,
     ROM_FILTER_SPECS,
     FilterKind,
     RomFilterParams,
@@ -64,7 +65,8 @@ from handler.database.roms.rom_filters import (
 )
 from handler.filesystem.roms_handler import rom_file_unchanged
 from handler.redis_handler import sync_cache
-from handler.snapshots.file_key import FileKey
+from islands.snapshots.file_key import FileKey
+from islands.snapshots.queries import link_channels_to_keys, move_channels
 from logger.logger import log
 from models.assets import Save, Screenshot, State
 from models.base import PRERELEASE_FILENAME_TAGS, compute_file_name_parts
@@ -113,7 +115,6 @@ from utils.database import (
     ROMS_SEARCH_FULLTEXT_INDEX,
     SORTABLE_NULLABLE_ROM_COLUMNS,
     epoch_ms_in_ranges,
-    exact_collation,
     is_non_blank,
     is_postgresql,
     release_day_ranges,
@@ -132,6 +133,7 @@ from utils.release_types import RELEASE_TYPE_SOURCE_COLUMNS, compute_release_typ
 from utils.sql_dialect import (
     Analyze,
     DialectCase,
+    exact_equals,
     force_index_on_mysql,
     fulltext_match,
     json_array_contains_all,
@@ -152,7 +154,6 @@ from .roms.gallery_buckets import (
     splits_by_local_year,
 )
 from .roms.sibling_groups import sibling_group_key
-from .snapshots_handler import link_channels_to_keys, move_channels
 
 type RomSelect = Select[Rom]
 
@@ -335,13 +336,10 @@ def _search_rank(terms: Sequence[str]) -> ColumnElement[int]:
     return case((exact, 2), (prefix, 1), else_=0)
 
 
-def _search_relevance(phrases: Sequence[str]) -> ColumnElement[Any]:
-    """How well the ROM's name, filename or aliases hold the phrases, words in order."""
+def _search_relevance(phrases: Sequence[str]) -> ColumnElement[int]:
+    """1 when the ROM's name, filename or an alias holds a phrase, words in order, else 0."""
     holds_a_phrase = or_(*(_name_like(phrase) for phrase in phrases))
-    return DialectCase(
-        postgresql=case((holds_a_phrase, 1), else_=0),
-        mysql=_fulltext_match(" ".join(f'"{phrase}"' for phrase in phrases)),
-    )
+    return case((holds_a_phrase, 1), else_=0)
 
 
 # (column, the columns it is computed from, how) for the `roms` columns a
@@ -1732,6 +1730,9 @@ class DBRomsHandler(DBBaseHandler):
                 status_filters.append(RomUser.backlogged.is_(True))
             elif selected_status == "hidden":
                 status_filters.append(RomUser.hidden.is_(True))
+            elif selected_status == NO_STATUS:
+                # The outer join leaves status NULL for a rom with no rom_user row too.
+                status_filters.append(RomUser.status.is_(None))
             elif selected_status in _ROM_USER_STATUS_NAMES:
                 # A rom with no status compares as NULL, and negating NULL for "none" would drop it.
                 status_filters.append(
@@ -3057,11 +3058,11 @@ class DBRomsHandler(DBBaseHandler):
             How many keys were replaced.
         """
         replaced = 0
-        # Exact, so an accent-only rename still counts as a change of name.
-        collation = exact_collation(session.get_bind())
-        stored_name = Rom.name.collate(collation) if collation else Rom.name
         for rom_id, (name, new) in replacements.items():
-            same_name = stored_name.is_(None) if name is None else stored_name == name
+            # Exact, so an accent-only rename still counts as a change of name.
+            same_name = (
+                Rom.name.is_(None) if name is None else exact_equals(Rom.name, name)
+            )
             replaced += affected_rows(
                 session.execute(
                     update(Rom)
@@ -4431,14 +4432,16 @@ class DBRomsHandler(DBBaseHandler):
         pouet_id: int | None = None,
         csdb_id: int | None = None,
         steam_id: int | None = None,
+        gog_id: int | None = None,
         *,
+        visibility: RomVisibilityFilter,
         query: RomSelect = INJECTED_ROM_QUERY,
         session: Session = INJECTED_SESSION,
     ) -> Rom | None:
         """
         Get a ROM by any metadata ID.
 
-        Returns the first ROM that matches any of the provided metadata IDs.
+        Returns the first visible ROM that matches any of the provided metadata IDs.
         """
         # Build filters for non-nil IDs
         filters = [
@@ -4457,6 +4460,7 @@ class DBRomsHandler(DBBaseHandler):
                 (pouet_id, Rom.pouet_id),
                 (csdb_id, Rom.csdb_id),
                 (steam_id, Rom.steam_id),
+                (gog_id, Rom.gog_id),
             ]
             if value is not None
         ]
@@ -4465,7 +4469,9 @@ class DBRomsHandler(DBBaseHandler):
             return None
 
         # Return the first ROM matching any of the provided metadata IDs
-        return session.scalar(query.filter(or_(*filters)).limit(1))
+        return session.scalar(
+            query.filter(or_(*filters), *visibility.clauses()).limit(1)
+        )
 
     @begin_session
     @with_details
@@ -4539,10 +4545,10 @@ class DBRomsHandler(DBBaseHandler):
             identities.append((Rom.title_id == title_id,))
         if fs_name:
             # The plain comparison can use the (platform_id, fs_name) index.
-            by_name: list[ColumnElement[bool]] = [Rom.fs_name == fs_name]
-            collation = exact_collation(session.get_bind())
-            if collation:
-                by_name.append(Rom.fs_name.collate(collation) == fs_name)
+            by_name: list[ColumnElement[bool]] = [
+                Rom.fs_name == fs_name,
+                exact_equals(Rom.fs_name, fs_name),
+            ]
             # The checks above found no entry with these values, so an entry that
             # stores any of them holds a different file.
             if has_hashes:
