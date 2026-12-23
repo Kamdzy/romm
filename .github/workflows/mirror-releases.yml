@@ -149,8 +149,10 @@ jobs:
             echo "This release is based on [upstream version ${UPSTREAM_TAG}](https://github.com/rommapp/romm/releases/tag/${UPSTREAM_TAG}) with custom modifications."
             echo
             echo "### Custom Changes in this Fork:"
-            echo "- Enhanced Flashpoint metadata handler with improved game GUID extraction"
-            echo '- Custom Docker image configuration for `ghcr.io/kamdzy/romm`'
+            echo "- Flashpoint metadata handler: looks games up by the GUID in their file name and imports straight from the Flashpoint library"
+            echo "- Switch games are compressed to block-mode NSZ/XCZ"
+            echo "- The new-version check, its banner and the About links point at kamdzy/romm"
+            echo '- Images published as `ghcr.io/kamdzy/romm` (full and `-slim`); labelled pull requests get a preview image `ghcr.io/kamdzy/romm-testing`'
             echo
             echo "### Upstream Release Notes:"
             echo
