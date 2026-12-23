@@ -63,8 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     if: needs.validate-tag-semver.outputs.valid == 'true'
     permissions:
-      contents: read
-      packages: write
+      contents: read  # the image push logs in to ghcr.io with secrets.REGISTRY_TOKEN, not GITHUB_TOKEN
     steps:
       - name: Run only once per release
         run: echo "Triggered by ${{ github.event_name }}"
