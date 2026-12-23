@@ -8,8 +8,8 @@ The frontend talks to the backend over `/api/*` (REST) and `/ws` (Socket.IO). Ty
 
 ## Deep-dive references
 
-- **`docs/BACKEND_ARCHITECTURE.md`** - layers, request flow, auth and visibility model, scanning, sockets, tasks. Routes, columns and env vars live in the code it points to.
-- **`docs/FRONTEND_ARCHITECTURE.md`** - routing, stores, services, theming, build tooling.
+- **`.claude/skills/backend-development/`** - backend layers and conventions in `SKILL.md`, and one file per area in `references/` (runtime, database, auth, library, sockets, sync, snapshots, notifications).
+- **`frontend/AGENTS.md`** - frontend directories, startup and the route guard. The `frontend-*` skills hold the rules for components, theming, input, i18n and data flow.
 - **`DEVELOPER_SETUP.md`** - Docker and manual local setup (mock library, `.env`, services).
 - **`CONTRIBUTING.md`** - contribution flow, the vouch system, translations.
 - **`AI_POLICY.md`** - **AI-assistance disclosure** and the rules for AI-written contributions.
@@ -18,7 +18,7 @@ The frontend talks to the backend over `/api/*` (REST) and `/ws` (Socket.IO). Ty
 
 ## Stack-specific guidance
 
-`frontend/AGENTS.md` (frontend layout and commands) and `backend/AGENTS.md` (backend commands) load when you work in those directories. The UI lives in `frontend/src/`.
+`frontend/AGENTS.md` (frontend layout, startup, routing and commands) and `backend/AGENTS.md` (backend commands) load when you work in those directories. The UI lives in `frontend/src/`.
 
 ---
 
@@ -32,7 +32,7 @@ The generic skills (security audit, the PR gauntlet, review-bot triage, prose, d
 for p in review writing design planning; do claude plugin install "$p@rommapp-skills" --scope project; done
 ```
 
-They are namespaced: `/review:pr-ready` and `/review:address-bot-reviews` are run by the user, and `review:security-audit`, `writing:humanizer` and the rest load on their own. `review-polish` and `plain-prose` here are overlays on `review:code-polish` and `writing:plain-prose`: they hold RomM's commands and cases, and win where the two disagree. When an org skill runs agents in parallel, give each its own `ROMM_TEST_DB_TAG`.
+They are namespaced: `/review:pr-ready` and `/review:address-bot-reviews` are run by the user, and `review:security-audit`, `writing:humanizer` and the rest load on their own. `review-polish` here is an overlay on `review:code-polish`: it holds RomM's commands and cases, and wins where the two disagree. When an org skill runs agents in parallel, give each its own `ROMM_TEST_DB_TAG`.
 
 ---
 
@@ -57,6 +57,7 @@ They are namespaced: `/review:pr-ready` and `/review:address-bot-reviews` are ru
 **Python tools live in `backend/tools/`.** Standalone dev/test utilities and scripts (not part of the app runtime) go in `backend/tools/`, not scattered across `backend/`.
 **Link PRs to issues.** In the PR description, use `Fixes #XXXX` for issue/bug fixes and `Closes #XXXX` for feature implementations.
 **Use the PR template.** Base every PR description on `.github/PULL_REQUEST_TEMPLATE.md`.
+**Document user-facing features.** A new page, setting or behaviour that users will have questions about ships with a PR to [rommapp/docs](https://github.com/rommapp/docs), and its UI links to that page with a (?) icon. Merge the docs PR first, since CI checks each link against the docs repo's `main`. See "Docs links" in the `frontend-components` skill.
 **Show UI changes in the PR.** A PR that touches anything visible ships with at least one screenshot under the template's `Screenshots` heading, captured from the running app during the `review-polish` browser pass. Enough shots to convey what changed, not a catalogue of every state. Save the files outside the repo and never commit them, and upload them with `gh pr create --attach` (or `gh pr edit --attach` on an existing PR) rather than handing the paths to the user. `--attach` needs gh 2.99.0 or later (check `gh --version`). Claude Code cloud sessions block the GraphQL API that `gh pr create` and `gh pr edit` use, so there `--attach` fails whatever the version: send the files to the user to attach instead.
 **Diagram architectural changes in the PR.** When a change moves a boundary (a new service, task, or provider in a path, a model relationship, a different call path across layers, an auth or socket flow), the PR description carries a `mermaid` block showing it. GitHub renders them. Draw what changed, not the whole system. See `review-polish`.
 

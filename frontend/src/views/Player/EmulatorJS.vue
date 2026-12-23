@@ -31,6 +31,7 @@ import type {
 import AssetPreview from "@/components/Player/AssetPreview.vue";
 import AssetList from "@/components/shared/AssetList.vue";
 import AssetStrip from "@/components/shared/AssetStrip.vue";
+import DocsLink from "@/components/shared/DocsLink.vue";
 import GameCover from "@/components/shared/GameCover.vue";
 import { useActivityPresence } from "@/composables/useActivityPresence";
 import { useCanPlay } from "@/composables/useCanPlay";
@@ -90,7 +91,6 @@ import { emulatorKey, isCoreCompatible, type AssetType } from "@/utils/assets";
 import { joinNames } from "@/utils/lists";
 import {
   resolveBezelHost,
-  resolveBezelUrl,
   resolveStoredBezelVisible,
 } from "@/utils/playerBezel";
 import {
@@ -282,11 +282,8 @@ const heroIsAlt = computed(
 );
 const coverRef = ref<InstanceType<typeof GameCover> | null>(null);
 
-// Scraped bezel drawn around the running game. `bezel_path` is stored relative
-// to the resources folder, so prefix it like every other resource URL (#3939).
-const bezelUrl = computed(() =>
-  resolveBezelUrl(rom.value?.ss_metadata?.bezel_path),
-);
+// Bezel drawn around the running game: a media folder file, or otherwise the scraped one.
+const bezelUrl = computed(() => rom.value?.media_urls.bezel ?? null);
 
 // Per-game bezel visibility. Bezels default on, but a bad / misaligned one can
 // obscure the game, so the user can hide it for this game (persisted). Keyed by
@@ -1066,26 +1063,35 @@ const saveSlot = computed(() => chosenSlot(slotChoice.value, customSlot.value));
               </RAlert>
 
               <div v-if="isSavesTabSelected" class="r-ejs__slot">
-                <RSelect
-                  :model-value="slotChoice"
-                  :disabled="!!boundSlot"
-                  variant="outlined"
-                  density="compact"
-                  prefix-label="inline"
-                  hide-details
-                  :items="slotItems"
-                  :item-title="slotChoiceTitle"
-                  :item-value="slotChoiceKey"
-                  return-object
-                  :divider-after="isNewSlotChoice"
-                  :info="t('play.slot-tooltip')"
-                  @update:model-value="onSlotChoice"
-                >
-                  <template #prefix-label>
-                    <RIcon icon="mdi-content-save-all-outline" size="14" />
-                    {{ t("play.slot") }}
-                  </template>
-                </RSelect>
+                <div class="r-ejs__slot-row">
+                  <RSelect
+                    :model-value="slotChoice"
+                    :disabled="!!boundSlot"
+                    variant="outlined"
+                    density="compact"
+                    prefix-label="inline"
+                    hide-details
+                    :items="slotItems"
+                    :item-title="slotChoiceTitle"
+                    :item-value="slotChoiceKey"
+                    return-object
+                    :divider-after="isNewSlotChoice"
+                    @update:model-value="onSlotChoice"
+                  >
+                    <template #prefix-label>
+                      <RIcon icon="mdi-content-save-all-outline" size="14" />
+                      {{ t("play.slot") }}
+                    </template>
+                    <template #append-label>
+                      <span class="r-ejs__slot-docs-space" />
+                    </template>
+                  </RSelect>
+                  <DocsLink
+                    class="r-ejs__slot-docs"
+                    docs="save-slots"
+                    :topic="t('play.slot')"
+                  />
+                </div>
                 <RTextField
                   v-if="!boundSlot && slotChoice.kind === 'new'"
                   v-model="customSlot"
@@ -1499,6 +1505,20 @@ html[data-bp~="md-and-up"]
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.r-ejs__slot-row {
+  position: relative;
+}
+.r-ejs__slot-docs-space {
+  width: 16px;
+}
+/* Laid over the select's label well: the select is a button, which can't
+   hold a link. */
+.r-ejs__slot-row > .r-ejs__slot-docs {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  margin-block: -12px;
 }
 .r-ejs__assets {
   flex: 1;
