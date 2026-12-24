@@ -16,6 +16,7 @@ const PROVIDER_PATHS = {
   "provider-steam": "getting-started/metadata-providers/#steam",
   "provider-gog": "getting-started/metadata-providers/#gog",
   "provider-arcadedb": "getting-started/metadata-providers/#arcade-database",
+  "provider-ifdb": "getting-started/metadata-providers/#ifdb",
   "provider-gamelist": "getting-started/metadata-providers/#es-de-gamelistxml",
   "provider-libretro": "reference/configuration-file/#scanpriorityartwork",
   "provider-demozoo":
@@ -72,6 +73,7 @@ export const DOCS_PATHS = {
   "notification-email": "using/notifications/#email",
   "notification-events": "using/notifications/#what-sends-a-notification",
   "notification-webhook": "using/notifications/#webhook",
+  parchment: "using/in-browser-play/parchment/",
   "parental-controls": "administration/parental-controls/",
   "pegasus-export": "reference/exports/#pegasus",
   "permission-groups": "administration/users-and-roles/#permission-groups",

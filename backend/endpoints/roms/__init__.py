@@ -113,6 +113,7 @@ from handler.metadata import (
     meta_flashpoint_handler,
     meta_gog_handler,
     meta_hltb_handler,
+    meta_ifdb_handler,
     meta_igdb_handler,
     meta_launchbox_handler,
     meta_moby_handler,
@@ -134,6 +135,7 @@ from handler.metadata.ss_handler import (
 )
 from handler.recommendation import similar_roms
 from handler.roms.conversion import promote_single_file_to_folder
+from handler.roms.files import assert_name_free
 from handler.scan.sources import (
     RESCAN_RULES,
     SCAN_CLAIMS_KEY,
@@ -174,6 +176,7 @@ from models.platform import Platform
 from models.rom import (
     ARCADEDB_ID_MAX_LENGTH,
     HAS_FILE_ON_DISK_FILTERS,
+    IFDB_ID_MAX_LENGTH,
     MEDIA_OVERRIDES_KEY,
     METADATA_SOURCE_COLUMNS,
     PINNED_MEDIA_KEY_MAX_LENGTH,
@@ -360,6 +363,8 @@ class RomUpdateForm(BaseModel):
     """GOG product ID."""
     arcadedb_id: str | None = Field(default=None, max_length=ARCADEDB_ID_MAX_LENGTH)
     """Arcade Database ID, a MAME romset's short name."""
+    ifdb_id: str | None = Field(default=None, max_length=IFDB_ID_MAX_LENGTH)
+    """Interactive Fiction Database (IFDB) ID."""
     libretro_id: str | None = None
     """Libretro thumbnail ID."""
     raw_igdb_metadata: str | None = None
@@ -388,6 +393,8 @@ class RomUpdateForm(BaseModel):
     """Raw GOG metadata, as a JSON string."""
     raw_arcadedb_metadata: str | None = None
     """Raw Arcade Database metadata, as a JSON string."""
+    raw_ifdb_metadata: str | None = None
+    """Raw IFDB metadata, as a JSON string."""
     raw_manual_metadata: str | None = None
     """Raw manual metadata, as a JSON string."""
     name: str | None = None
@@ -2151,7 +2158,7 @@ async def create_physical_rom(
 
 # Ids the form takes as text; the scene archives also accept a production URL.
 _STRING_MATCH_ID_FIELDS: Final = frozenset(
-    {"flashpoint_id", "libretro_id", "arcadedb_id"}
+    {"flashpoint_id", "libretro_id", "arcadedb_id", "ifdb_id"}
 )
 _SCENE_MATCH_ID_FIELDS: Final = frozenset({"demozoo_id", "pouet_id", "csdb_id"})
 # The providers whose raw metadata the edit form can overwrite.
@@ -2248,6 +2255,9 @@ _MATCH_REFETCHES: Final = (
         MetadataSource.ARCADEDB,
         lambda _rom, i: meta_arcadedb_handler.get_rom_by_id(i),
     ),
+    _MatchRefetch(
+        MetadataSource.IFDB, lambda _rom, i: meta_ifdb_handler.get_rom_by_id(i)
+    ),
 )
 
 
@@ -2284,6 +2294,13 @@ async def _refetch_changed_matches(
             if refetch.metadata_field:
                 cleaned_data[refetch.metadata_field] = {}
     return frozenset(refetched)
+
+
+def _rename_conflict(new_name: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"Can't rename: {new_name} already exists",
+    )
 
 
 def _check_media_edit(
@@ -2346,7 +2363,7 @@ async def _apply_media_edit(
             "description": "No rom the caller can see has this ID."
         },
         status.HTTP_409_CONFLICT: {
-            "description": "A file with the new file name already exists."
+            "description": "A file or folder with the new file name already exists."
         },
         status.HTTP_413_CONTENT_TOO_LARGE: {
             "description": "The media file is larger than the server allows."
@@ -2465,6 +2482,11 @@ async def update_rom(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid file name: {exc}",
         ) from exc
+    if new_fs_name != rom.fs_name:
+        try:
+            assert_name_free(rom, new_fs_name)
+        except RomAlreadyExistsException as exc:
+            raise _rename_conflict(new_fs_name) from exc
     reject_local_file_url("url_cover", form_data.url_cover, rom.url_cover)
     reject_local_file_url("url_manual", form_data.url_manual, rom.url_manual)
     to_lock = parse_lock_change(form_data, "lock_fields")
@@ -2710,10 +2732,7 @@ async def update_rom(
             )
         except RomAlreadyExistsException as exc:
             log.error(exc)
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Can't rename: {new_fs_name} already exists",
-            ) from exc
+            raise _rename_conflict(new_fs_name) from exc
         except (OSError, ValueError) as exc:
             log.error(f"Failed to rename ROM {id} on disk: {exc}")
             raise HTTPException(
