@@ -1427,6 +1427,16 @@ class TestGetPlatform:
             == IGDB_PLATFORM_LIST[UPS.ARCADE]["id"]
         )
 
+    def test_j2me_is_looked_up_under_legacy_mobile_and_gets_no_name(
+        self, handler: IGDBHandler
+    ):
+        platform = handler.get_platform("j2me")
+
+        assert platform["igdb_id"] == IGDB_PLATFORM_LIST[UPS.MOBILE]["id"]
+        assert platform["slug"] == "j2me"
+        assert platform.get("igdb_slug") == "mobile"
+        assert "name" not in platform
+
     def test_an_unlisted_platform_with_only_a_family(self, handler: IGDBHandler):
         assert handler.get_platform("ti-994a") == {
             "igdb_id": None,

@@ -861,6 +861,14 @@ class IGDBHandler(MetadataHandler):
             arcade.pop("name", None)
             return arcade
 
+        # IGDB files Java phone games under Legacy Mobile Device. A provider that
+        # knows J2ME supplies the name.
+        if slug == UPS.J2ME:
+            mobile = self._base_platform(UPS.MOBILE)
+            mobile["slug"] = slug
+            mobile.pop("name", None)
+            return mobile
+
         unlisted_platform = IGDBPlatform(igdb_id=None, slug=slug)
         if slug in IGDB_SIBLING_PLATFORMS:
             sibling = IGDB_PLATFORM_LIST[IGDB_SIBLING_PLATFORMS[UPS(slug)]]
