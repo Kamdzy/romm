@@ -191,9 +191,8 @@ class FlashpointHandler(MetadataHandler):
         return [game for game in games if isinstance(game, dict) and game.get("id")]
 
     async def _search_by_id(self, flashpoint_id: str) -> list[dict[str, Any]]:
-        """Look a game up by its id; any other game in the answer is dropped."""
-        games = await self._search(f"id:{flashpoint_id}", limit=1)
-        return [g for g in games if g["id"].lower() == flashpoint_id.lower()]
+        """Look a game up by its id; a merged id answers with the game that replaced it."""
+        return await self._search(f"id:{flashpoint_id}", limit=1)
 
     async def search_games(self, search_term: str) -> list[FlashpointGame]:
         """

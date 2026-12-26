@@ -280,6 +280,16 @@ class TestGetRom:
         assert [query["query"] for query in api.queries] == [f"id:{guid}"]
         assert rom["flashpoint_id"] == guid
 
+    async def test_a_merged_id_gives_the_game_that_replaced_it(
+        self, handler: FlashpointHandler, api: FakeFlashpoint
+    ):
+        rom = await handler.get_rom(
+            "2ac0de6f-ae1a-44cb-8b0e-6c715d421a56-1696870919371.swf", "browser"
+        )
+
+        assert rom["flashpoint_id"] == GAME_ID
+        assert rom["url_cover"] == _art("Logos")
+
     async def test_a_weak_match_is_no_match(
         self, handler: FlashpointHandler, api: FakeFlashpoint
     ):
@@ -350,9 +360,8 @@ class TestGetRomById:
             [],
             [["not", "a", "game"]],
             [_api_game(id="")],
-            [_api_game(id="aaaaaaaa-0000-4000-8000-000000000000")],
         ],
-        ids=["no_results", "not_an_object", "no_id", "another_game"],
+        ids=["no_results", "not_an_object", "no_id"],
     )
     async def test_an_unusable_answer_is_no_match(
         self,
