@@ -4,7 +4,14 @@
 import { useEventListener, useResizeObserver } from "@vueuse/core";
 import { isToday, isYesterday } from "date-fns";
 import { storeToRefs } from "pinia";
-import { computed, onMounted, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  onMounted,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import type { AuditCategory, AuditEventSchema } from "@/__generated__";
@@ -24,6 +31,7 @@ import { useIsAlive } from "@/composables/useIsAlive";
 import { useLoadingPhase } from "@/composables/useLoadingPhase";
 import { useSnackbar } from "@/composables/useSnackbar";
 import {
+  type Bounds,
   RButton,
   RDateField,
   REmptyState,
@@ -280,7 +288,7 @@ interface TextMetrics {
 }
 
 const listRoot = ref<HTMLElement | null>(null);
-const scroller = ref<InstanceType<typeof RVirtualScroller> | null>(null);
+const scroller = useTemplateRef("scroller");
 const { xs } = useBreakpoint();
 const textMetrics = shallowRef<TextMetrics | null>(null);
 
@@ -381,16 +389,15 @@ const items = computed<Item[]>(() => {
   return out;
 });
 
-function itemHeight(item: unknown): number {
-  const row = item as Item;
-  return row.kind === "event" ? row.height : ROW_HEIGHTS[row.kind];
+function itemHeight(item: Item): number {
+  return item.kind === "event" ? item.height : ROW_HEIGHTS[item.kind];
 }
 
-function itemKey(item: unknown): string | number {
-  return (item as Item).key;
+function itemKey(item: Item): string | number {
+  return item.key;
 }
 
-function onViewportRange({ last }: { first: number; last: number }) {
+function onViewportRange({ last }: Bounds) {
   if (hasMore.value && !moreFailed.value && last >= items.value.length - 20) {
     void showMore();
   }
@@ -514,15 +521,15 @@ useEventListener(document.fonts, "loadingdone", (event) => {
       </template>
 
       <template #default="{ item }">
-        <div v-if="(item as Item).kind === 'day'" class="r-audit-day">
-          <h3 class="r-audit-day__label">{{ (item as DayItem).label }}</h3>
+        <div v-if="item.kind === 'day'" class="r-audit-day">
+          <h3 class="r-audit-day__label">{{ item.label }}</h3>
           <DocsLink
             v-if="item === items[0]"
             docs="audit-log"
             :topic="t('audit.events')"
           />
         </div>
-        <div v-else-if="(item as Item).kind === 'more'" class="r-audit__more">
+        <div v-else-if="item.kind === 'more'" class="r-audit__more">
           <RSpinner v-if="!moreFailed" :size="22" />
           <RButton
             v-else
@@ -534,15 +541,13 @@ useEventListener(document.fonts, "loadingdone", (event) => {
           </RButton>
         </div>
         <EventLogRow
-          v-else-if="(item as Item).kind === 'event'"
-          :event="(item as EventItem).event"
-          :view="(item as EventItem).view"
-          :first="(item as EventItem).first"
-          :last="(item as EventItem).last"
-          :height="(item as EventItem).height"
-          :time="
-            timeFormat.format(new Date((item as EventItem).event.occurred_at))
-          "
+          v-else-if="item.kind === 'event'"
+          :event="item.event"
+          :view="item.view"
+          :first="item.first"
+          :last="item.last"
+          :height="item.height"
+          :time="timeFormat.format(new Date(item.event.occurred_at))"
         />
       </template>
     </RVirtualScroller>
