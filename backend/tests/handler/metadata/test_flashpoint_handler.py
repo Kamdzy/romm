@@ -61,7 +61,8 @@ def _api_game(**overrides: Any) -> dict[str, Any]:
         "id": GAME_ID,
         "title": "Interactive Buddy",
         "originalDescription": "Poke the buddy.",
-        "platform": "Flash",
+        "primaryPlatform": "Flash",
+        "platforms": ["Flash"],
         "library": "arcade",
         "series": "Buddy",
         "developer": "Shock Value",
@@ -96,9 +97,15 @@ class FakeFlashpoint:
             raise self.error
         if self.body is not None:
             return httpx2.Response(self.status, content=self.body)
-        if request.url.path == "/platforms":
-            return httpx2.Response(self.status, json=[{"id": 1, "name": "Flash"}])
-        return httpx2.Response(self.status, json=self.search_results)
+        return httpx2.Response(
+            self.status,
+            json={
+                "total": len(self.search_results),
+                "pages": 1,
+                "page": 1,
+                "games": self.search_results,
+            },
+        )
 
     @property
     def queries(self) -> list[dict[str, str]]:
@@ -132,11 +139,11 @@ class TestRequest:
         self, handler: FlashpointHandler, api: FakeFlashpoint
     ):
         await handler._request(
-            handler.search_url, {"smartSearch": "buddy", "id": None, "filter": ""}
+            handler.search_url, {"query": "buddy", "limit": None, "nsfw": ""}
         )
 
         [request] = api.requests
-        assert dict(request.url.params) == {"smartSearch": "buddy"}
+        assert dict(request.url.params) == {"query": "buddy"}
         assert request.headers["user-agent"].startswith("RomM/")
 
     async def test_a_server_error_means_unavailable(
@@ -180,6 +187,9 @@ class TestRequest:
 class TestHeartbeat:
     async def test_reachable(self, handler: FlashpointHandler, api: FakeFlashpoint):
         assert await handler.heartbeat()
+        assert str(api.requests[0].url).startswith(
+            "https://flashpointarchive.org/api/search?"
+        )
 
     async def test_unreachable(self, handler: FlashpointHandler, api: FakeFlashpoint):
         api.status = 500
@@ -189,7 +199,7 @@ class TestHeartbeat:
     async def test_an_empty_answer_is_down(
         self, handler: FlashpointHandler, api: FakeFlashpoint
     ):
-        api.body = b"[]"
+        api.search_results = []
 
         assert not await handler.heartbeat()
 
@@ -228,7 +238,7 @@ class TestGetRom:
 
         rom = await handler.get_rom("Interactive Buddy (2005).swf", "browser")
 
-        assert api.queries == [{"smartSearch": "interactive buddy", "filter": "false"}]
+        assert api.queries == [{"query": "interactive buddy", "nsfw": "true"}]
         assert rom == {
             "flashpoint_id": GAME_ID,
             "name": "Interactive Buddy",
@@ -256,8 +266,19 @@ class TestGetRom:
     ):
         rom = await handler.get_rom(f"{GAME_ID}.swf", "browser")
 
-        assert api.queries == [{"id": GAME_ID, "filter": "false"}]
+        assert api.queries == [{"query": f"id:{GAME_ID}", "nsfw": "true", "limit": "1"}]
         assert rom["flashpoint_id"] == GAME_ID
+
+    async def test_a_guid_with_a_timestamp_is_looked_up_by_id(
+        self, handler: FlashpointHandler, api: FakeFlashpoint
+    ):
+        guid = "0a56a632-97fd-fca9-7dee-d550d863ebdf"
+        api.search_results = [_api_game(id=guid)]
+
+        rom = await handler.get_rom(f"{guid}-1664774621094.swf", "browser")
+
+        assert [query["query"] for query in api.queries] == [f"id:{guid}"]
+        assert rom["flashpoint_id"] == guid
 
     async def test_a_weak_match_is_no_match(
         self, handler: FlashpointHandler, api: FakeFlashpoint
@@ -325,8 +346,13 @@ class TestGetRomById:
 
     @pytest.mark.parametrize(
         "results",
-        [[], [["not", "a", "game"]], [_api_game(id="")]],
-        ids=["no_results", "not_an_object", "no_id"],
+        [
+            [],
+            [["not", "a", "game"]],
+            [_api_game(id="")],
+            [_api_game(id="aaaaaaaa-0000-4000-8000-000000000000")],
+        ],
+        ids=["no_results", "not_an_object", "no_id", "another_game"],
     )
     async def test_an_unusable_answer_is_no_match(
         self,
