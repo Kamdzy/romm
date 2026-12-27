@@ -225,6 +225,10 @@ const {
   statusesLogic,
   selectedLengthMinHours,
   selectedLengthMaxHours,
+  selectedReleaseYearMin,
+  selectedReleaseYearMax,
+  selectedRatingMin,
+  selectedRatingMax,
 } = storeToRefs(galleryFilterStore);
 
 // Drawer open state, bound to FilterDrawer via v-model.
@@ -286,6 +290,15 @@ const filterActiveCount = computed(() => {
   ) {
     n += 1;
   }
+  if (
+    selectedReleaseYearMin.value !== null ||
+    selectedReleaseYearMax.value !== null
+  ) {
+    n += 1;
+  }
+  if (selectedRatingMin.value !== null || selectedRatingMax.value !== null) {
+    n += 1;
+  }
   return n;
 });
 
@@ -338,6 +351,10 @@ watch(
     statusesLogic,
     selectedLengthMinHours,
     selectedLengthMaxHours,
+    selectedReleaseYearMin,
+    selectedReleaseYearMax,
+    selectedRatingMin,
+    selectedRatingMax,
   ],
   () => {
     void galleryRoms.refreshResults(commitRefresh);
