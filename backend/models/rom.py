@@ -4,7 +4,7 @@ import enum
 import hashlib
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache, cached_property
@@ -59,6 +59,7 @@ from models.limits import ROM_SHA1_MAX_LENGTH, TITLE_ID_MAX_LENGTH
 from utils import valid_youtube_id
 from utils.age_ratings import MIN_AGE_SOURCE_COLUMNS, compute_min_age
 from utils.database import CustomJSON, ExactText, is_non_blank
+from utils.genre_sources import GENRE_SOURCE_COLUMNS, compute_genre_source
 from utils.release_types import RELEASE_TYPE_SOURCE_COLUMNS, compute_release_types
 from utils.title_folding import SEARCH_TITLE_SEPARATOR, alias_key, fold_search_title
 
@@ -81,6 +82,7 @@ AUDIO_TAG_MAX_LENGTH = 512
 ARCADEDB_ID_MAX_LENGTH = 32
 # Max length of an IFDB id; the ones issued so far have at most 16 characters.
 IFDB_ID_MAX_LENGTH = 32
+GENRE_SOURCE_MAX_LENGTH = 32
 
 # Every provider's metadata column; `manual_metadata` holds the user's own overrides.
 PROVIDER_METADATA_COLUMNS: Final = (
@@ -381,6 +383,36 @@ class RomIdentity:
             "save_target": self.save_target,
             "save_target_layout": self.save_target_layout,
         }
+
+
+class QuickScanRom(NamedTuple):
+    """The columns of a ROM that decide whether a quick scan has to refresh it."""
+
+    id: int
+    fs_path: str
+    fs_name: str
+    fs_size_bytes: int
+    title_id: str | None
+    save_target_layout: SaveTargetLayout | None
+
+    @property
+    def full_path(self) -> str:
+        return f"{self.fs_path}/{self.fs_name}"
+
+
+class QuickScanFile(NamedTuple):
+    """The columns of a ROM's file that decide whether a quick scan has to refresh it."""
+
+    rom_id: int
+    file_path: str
+    file_name: str
+    file_size_bytes: int
+    last_modified: float | None
+    md5_hash: str | None
+    category: RomFileCategory | None
+    title_id: str | None
+    converto_read_at: datetime | None
+    n64_sha256: str | None
 
 
 # Document-category files (manuals, walkthroughs) share one substrate: a
@@ -1265,13 +1297,18 @@ class Rom(BaseModel):
         server_onupdate=FetchedValue(),
     )
 
-    path_cover_s: Mapped[str | None] = mapped_column(Text, default="")
-    path_cover_l: Mapped[str | None] = mapped_column(Text, default="")
+    # A plain Text would turn an explicit None into the default when inserted.
+    path_cover_s: Mapped[str | None] = mapped_column(
+        Text().evaluates_none(), default=""
+    )
+    path_cover_l: Mapped[str | None] = mapped_column(
+        Text().evaluates_none(), default=""
+    )
     url_cover: Mapped[str | None] = mapped_column(
         Text, default="", doc="URL to cover image stored in IGDB"
     )
 
-    path_manual: Mapped[str | None] = mapped_column(Text, default="")
+    path_manual: Mapped[str | None] = mapped_column(Text().evaluates_none(), default="")
     url_manual: Mapped[str | None] = mapped_column(
         Text, default="", doc="URL to manual stored in ScreenScraper"
     )
@@ -1309,6 +1346,11 @@ class Rom(BaseModel):
     # The strictest age any of the ROM's ratings sets, kept by `compute_min_age`
     # on every write; NULL when unrated. Visibility rules compare against it.
     min_age: Mapped[int | None] = mapped_column(Integer(), nullable=True)
+    # The provider column whose genres `generated_genres` tries first after the
+    # manual ones, kept by `compute_genre_source` on every write and scan.
+    genre_source: Mapped[str | None] = mapped_column(
+        String(length=GENRE_SOURCE_MAX_LENGTH), default=None
+    )
 
     crc_hash: Mapped[str | None] = mapped_column(String(length=100))
     md5_hash: Mapped[str | None] = mapped_column(String(length=100))
@@ -1790,10 +1832,19 @@ def rom_search_titles(rom: Rom) -> str:
     )
 
 
+# (column, the columns it is computed from, how) for the columns the mapper events
+# keep in sync, which a bulk UPDATE has to recompute itself.
+DERIVED_ROM_COLUMNS: tuple[
+    tuple[str, tuple[str, ...], Callable[[Mapping[str, Any]], Any]], ...
+] = (
+    ("min_age", MIN_AGE_SOURCE_COLUMNS, compute_min_age),
+    ("release_types", RELEASE_TYPE_SOURCE_COLUMNS, compute_release_types),
+    ("genre_source", GENRE_SOURCE_COLUMNS, compute_genre_source),
+)
+
 DERIVED_SOURCE_COLUMNS = (
     *SEARCH_TITLE_COLUMNS,
-    *MIN_AGE_SOURCE_COLUMNS,
-    *RELEASE_TYPE_SOURCE_COLUMNS,
+    *(column for _, sources, _ in DERIVED_ROM_COLUMNS for column in sources),
 )
 
 
@@ -1807,8 +1858,7 @@ def compute_derived_columns(values: Mapping[str, Any]) -> dict[str, Any]:
         "search_titles": compute_search_titles(
             values.get("name"), values, fs_name=values.get("fs_name")
         ),
-        "min_age": compute_min_age(values),
-        "release_types": compute_release_types(values),
+        **{target: compute(values) for target, _, compute in DERIVED_ROM_COLUMNS},
     }
 
 
@@ -1828,37 +1878,12 @@ def _refresh_search_titles(_mapper: Any, _connection: Any, rom: Rom) -> None:
         rom.search_titles = rom_search_titles(rom)
 
 
-def rom_min_age(rom: Rom) -> int | None:
-    """`compute_min_age` over the ROM's current metadata."""
-    return compute_min_age(
-        {column: getattr(rom, column) for column in MIN_AGE_SOURCE_COLUMNS}
-    )
-
-
 @event.listens_for(Rom, "before_update")
-def _refresh_min_age(_mapper: Any, _connection: Any, rom: Rom) -> None:
+def _refresh_derived_columns(_mapper: Any, _connection: Any, rom: Rom) -> None:
     state = inspect(rom)
-    if any(
-        state.attrs[column].history.has_changes() for column in MIN_AGE_SOURCE_COLUMNS
-    ):
-        rom.min_age = rom_min_age(rom)
-
-
-def rom_release_types(rom: Rom) -> list[str]:
-    """Run `compute_release_types` over the ROM's manual metadata, tags and regions."""
-    return compute_release_types(
-        {column: getattr(rom, column) for column in RELEASE_TYPE_SOURCE_COLUMNS}
-    )
-
-
-@event.listens_for(Rom, "before_update")
-def _refresh_release_types(_mapper: Any, _connection: Any, rom: Rom) -> None:
-    state = inspect(rom)
-    if any(
-        state.attrs[column].history.has_changes()
-        for column in RELEASE_TYPE_SOURCE_COLUMNS
-    ):
-        rom.release_types = rom_release_types(rom)
+    for target, sources, compute in DERIVED_ROM_COLUMNS:
+        if any(state.attrs[column].history.has_changes() for column in sources):
+            setattr(rom, target, compute({c: getattr(rom, c) for c in sources}))
 
 
 class HasFileOnDiskFilters(TypedDict):
